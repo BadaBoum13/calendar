@@ -1,0 +1,186 @@
+version: '3'
+
+# .env (see .env.example) supplies AUTH0_* and POSTGRES_PASSWORD to the tasks below
+dotenv: ['.env']
+
+vars:
+  VERSION: ''        # for `task release`
+  IMAGE_PREFIX: ''   # e.g. ghcr.io/you/
+  TAG: 0.1.0
+  KC: -f docker-compose.yml -f docker-compose.keycloak.yml
+  ADDR: ':8080'
+  BIN: ../bin/calendar
+
+tasks:
+  default:
+    desc: List tasks
+    cmds: [task --list]
+    silent: true
+
+  install:
+    desc: Install web dependencies
+    dir: web
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmds: [npm install]
+
+  backend:
+    dir: backend
+    desc: Run the API server on the host (in-memory storage, or Postgres if DATABASE_URL is set). Needs AUTH0_* in .env
+    cmds: ['go run ./cmd/server -addr {{.ADDR}}']
+
+  web:
+    desc: Run the web dev server (proxies /api to :8080)
+    deps: [install]
+    dir: web
+    cmds: [npm run dev]
+
+  dev:
+    desc: Run API and web dev server together
+    deps: [backend, web]
+
+  serve:
+    desc: Build the web app and serve everything from the Go server
+    deps: [build:web]
+    dir: backend
+    cmds: ['go run ./cmd/server -addr {{.ADDR}} -static ../web/dist']
+
+  build:
+    desc: Build the server binary and the web app
+    deps: [build:server, build:web]
+
+  build:server:
+    dir: backend
+    desc: Build the Go server binary
+    cmds: ['go build -o {{.BIN}} ./cmd/server']
+
+  build:web:
+    desc: Build the web app
+    deps: [install]
+    dir: web
+    cmds: [npm run build]
+
+  test:
+    dir: backend
+    desc: Run all tests (Go, with race detector)
+    cmds: [go test -race ./...]
+
+  test:integration:
+    desc: Run the Postgres adapter tests against a throwaway Postgres container
+    cmds:
+      - docker rm -f calendar-test-pg >/dev/null 2>&1 || true
+      - docker run -d --rm --name calendar-test-pg -e POSTGRES_PASSWORD=test -p 15432:5432 postgres:17-alpine >/dev/null
+      - defer: docker rm -f calendar-test-pg >/dev/null 2>&1 || true
+      - until docker exec calendar-test-pg pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done
+      - cd backend && TEST_DATABASE_URL='postgres://postgres:test@localhost:15432/postgres?sslmode=disable' go test -count=1 -race ./internal/adapters/postgres/...
+
+  cover:
+    dir: backend
+    desc: Run Go tests with a coverage summary
+    cmds:
+      - go test -coverprofile=coverage.out ./...
+      - go tool cover -func=coverage.out | tail -1
+
+  fmt:
+    dir: backend
+    desc: Format Go code
+    cmds: [gofmt -w .]
+
+  lint:
+    desc: Vet and format-check Go, lint and type-check the web app
+    cmds:
+      - task: lint:go
+      - task: lint:web
+
+  lint:go:
+    dir: backend
+    cmds:
+      - go vet ./...
+      - test -z "$(gofmt -l .)" || { echo "unformatted files:"; gofmt -l .; exit 1; }
+
+  lint:web:
+    deps: [install]
+    dir: web
+    cmds:
+      - ./node_modules/.bin/oxlint
+      - ./node_modules/.bin/tsc -b
+
+  check:
+    desc: Everything CI would run (lint, tests, builds)
+    cmds:
+      - task: lint
+      - task: test
+      - task: build
+
+  docker:build:
+    desc: Build the api and web images (task docker:build IMAGE_PREFIX=ghcr.io/you/ TAG=0.1.0)
+    cmds:
+      - docker build -t {{.IMAGE_PREFIX}}calendar-api:{{.TAG}} backend
+      - docker build -t {{.IMAGE_PREFIX}}calendar-web:{{.TAG}} web
+
+  helm:lint:
+    desc: Lint the Helm chart (strict) with placeholder values
+    cmds:
+      - helm lint deploy/helm/calendar --strict --set database.url=postgres://u:p@db:5432/cal --set auth.auth0.domain=t.eu.auth0.com --set auth.auth0.audience=https://api --set auth.auth0.clientId=cid
+      - helm lint deploy/helm/calendar --strict --set database.existingSecret=s --set auth.oidc.issuer=https://kc.example.com/realms/r --set auth.oidc.audience=a --set auth.oidc.clientId=c
+
+  helm:template:
+    desc: Render the chart (task helm:template -- --set database.url=... --set auth...)
+    cmds: ['helm template calendar deploy/helm/calendar {{.CLI_ARGS}}']
+
+  release:
+    desc: Tag a release locally (task release VERSION=1.2.3); pushing the tag is what publishes it
+    preconditions:
+      - sh: '[ -n "{{.VERSION}}" ]'
+        msg: 'usage: task release VERSION=1.2.3'
+      - sh: 'echo "{{.VERSION}}" | grep -Eq "^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"'
+        msg: 'VERSION must be a semantic version such as 1.2.3 or 1.2.3-rc.1 (no leading v)'
+      - sh: '[ "$(git rev-parse --abbrev-ref HEAD)" = main ]'
+        msg: 'release from the main branch'
+      - sh: '[ -z "$(git status --porcelain)" ]'
+        msg: 'there are uncommitted or untracked files: commit them first, or the tag would not contain them'
+    cmds:
+      - task: check
+      - git tag -a v{{.VERSION}} -m "Release {{.VERSION}}"
+      - 'echo "Tag v{{.VERSION}} created locally. To publish: git push origin v{{.VERSION}}"'
+
+  up:
+    desc: Build and start the whole stack (web + api + postgres) with Docker Compose
+    cmds: [docker compose up --build -d]
+
+  keycloak:up:
+    desc: Start the stack with a pre-configured Keycloak instead of Auth0 (alice / password) — no setup needed
+    cmds: ['POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-dev-only-password}" docker compose {{.KC}} up --build -d']
+
+  keycloak:down:
+    desc: Stop the Keycloak stack (add -v to the compose command to drop the data)
+    cmds: ['POSTGRES_PASSWORD=unused docker compose {{.KC}} down']
+
+  keycloak:logs:
+    desc: Follow the Keycloak stack logs
+    cmds: ['POSTGRES_PASSWORD=unused docker compose {{.KC}} logs -f --tail=100']
+
+  down:
+    desc: Stop the stack (keeps the database volume)
+    cmds: [docker compose down]
+
+  reset:
+    desc: Stop the stack and DELETE the database volume
+    prompt: This deletes all calendar data. Continue?
+    cmds: [docker compose down -v]
+
+  logs:
+    desc: Follow the stack logs
+    cmds: [docker compose logs -f --tail=100]
+
+  stats:
+    desc: Show CPU and memory use of the containers against their limits
+    cmds: ["docker stats --no-stream $(docker compose ps -q)"]
+
+  psql:
+    desc: Open a psql shell on the database
+    cmds: [docker compose exec db psql -U calendar -d calendar]
+
+  clean:
+    desc: Remove build artifacts
+    cmds: [rm -rf bin web/dist backend/coverage.out]
