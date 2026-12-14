@@ -1,0 +1,162 @@
+name: ci
+
+# Runs on every push to main and on pull requests, and is reused by the release workflow (nothing is published before it passes).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      # real PostgreSQL for the repository tests (they skip themselves when TEST_DATABASE_URL is not set)
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "gofmt needed on:"; echo "$unformatted"; exit 1; fi
+      - name: Vet
+        run: go vet ./...
+      - name: Build
+        run: go build ./...
+      - name: Test (race detector, including the PostgreSQL adapter)
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+      - name: Coverage summary
+        run: |
+          go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Make sure the PostgreSQL tests really ran
+        run: |
+          go test -count=1 -v -run 'TestServiceOnPostgres|TestSeriesRoundTripAndCascade' ./internal/adapters/postgres/ | tee out.txt
+          # (a command prefixed with ! never trips bash -e, hence the explicit if)
+          if grep -q SKIP out.txt; then echo "the PostgreSQL tests were skipped"; exit 1; fi
+
+  frontend:
+    name: Frontend (React)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Lint
+        run: npx oxlint --deny-warnings
+      - name: Type-check and build
+        run: npm run build
+      - name: Bundle size
+        run: du -sh dist | tee -a "$GITHUB_STEP_SUMMARY"
+
+  deploy-config:
+    name: Helm chart and Compose files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint the chart (Auth0 values, then generic OIDC values)
+        run: |
+          helm lint deploy/helm/calendar --strict --set database.url=postgres://u:p@db:5432/cal \
+            --set auth.auth0.domain=t.eu.auth0.com --set auth.auth0.audience=https://api --set auth.auth0.clientId=cid
+          helm lint deploy/helm/calendar --strict --set database.existingSecret=s \
+            --set auth.oidc.issuer=https://kc.example.com/realms/r --set auth.oidc.audience=a --set auth.oidc.clientId=c
+      - name: Render with every option and validate against the Kubernetes schemas
+        run: |
+          helm template r deploy/helm/calendar --set database.url=postgres://u:p@db:5432/cal \
+            --set auth.auth0.domain=t.eu.auth0.com --set auth.auth0.audience=https://api --set auth.auth0.clientId=cid > default.yaml
+          helm template r deploy/helm/calendar --set database.existingSecret=s --set database.existingSecretKey=url \
+            --set auth.oidc.issuer=https://kc.example.com/realms/r --set auth.oidc.audience=a --set auth.oidc.clientId=c \
+            --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=cal.example.com \
+            --set ingress.tls.enabled=true --set ingress.tls.secretName=cal-tls --set networkPolicy.enabled=true > full.yaml
+          for f in default full; do
+            docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary -kubernetes-version 1.29.0 - < "$f.yaml"
+          done
+      - name: The chart refuses an incomplete configuration
+        run: |
+          if helm template r deploy/helm/calendar >/dev/null 2>&1; then echo "an unconfigured chart must not render"; exit 1; fi
+          if helm template r deploy/helm/calendar --set database.url=x --set auth.auth0.domain=t.eu.auth0.com --set api.replicaCount=2 >/dev/null 2>&1; then
+            echo "the API must be limited to one replica"; exit 1
+          fi
+      - name: The release packaging script works
+        run: scripts/package-chart.sh 0.0.0-ci ghcr.io/example/ "$RUNNER_TEMP/chart"
+      - name: Compose files are valid
+        env:
+          POSTGRES_PASSWORD: ci
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.keycloak.yml config -q
+
+  images:
+    name: Docker image (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            context: backend
+          - name: web
+            context: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: false
+          load: true
+          tags: calendar-${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: The API image starts and answers its health check
+        if: matrix.name == 'api'
+        run: |
+          docker run -d --name api --read-only -e AUTH0_DOMAIN=t.eu.auth0.com -e AUTH0_AUDIENCE=https://api -e AUTH0_CLIENT_ID=cid calendar-api:ci
+          for _ in $(seq 1 20); do docker exec api /server -healthcheck && exit 0; sleep 1; done
+          docker logs api; exit 1
+      - name: The web image starts read-only and proxies /api
+        if: matrix.name == 'web'
+        run: |
+          docker run -d --name web --read-only --tmpfs /tmp --cap-drop ALL -e API_UPSTREAM=localhost:9 -p 8080:8080 calendar-web:ci
+          for _ in $(seq 1 20); do curl -fsS -o /dev/null localhost:8080/ && break; sleep 1; done
+          curl -fsS -o /dev/null localhost:8080/
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/x)" = 502  # proxying to the unreachable upstream

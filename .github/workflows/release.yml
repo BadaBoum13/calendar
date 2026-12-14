@@ -1,0 +1,146 @@
+name: release
+
+# Publish a release by pushing a tag:   git tag v1.2.3 && git push origin v1.2.3
+# This builds and pushes the two Docker images, packages the Helm chart with the same version (so that chart 1.2.3
+# deploys the images 1.2.3), pushes it to GHCR as an OCI chart and creates the GitHub release with the chart attached.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false # never interrupt a release half way
+
+jobs:
+  version:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      owner: ${{ steps.v.outputs.owner }}
+    steps:
+      - id: v
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ ! $TAG =~ ^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[-prerelease]"; exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+          {
+            echo "version=$version"
+            echo "prerelease=$([[ $version == *-* ]] && echo true || echo false)"
+            echo "owner=${OWNER,,}" # registry paths must be lowercase
+          } >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: Tests
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    name: Push image (${{ matrix.name }})
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: api
+            context: backend
+          - name: web
+            context: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ needs.version.outputs.owner }}/calendar-${{ matrix.name }}
+          # X.Y.Z always; X.Y and "latest" only for final releases (never for -rc, -beta...)
+          tags: |
+            type=raw,value=${{ needs.version.outputs.version }}
+            type=match,pattern=v(\d+\.\d+)\.\d+$,group=1,enable=${{ needs.version.outputs.prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ needs.version.outputs.prerelease == 'false' }}
+          labels: |
+            org.opencontainers.image.title=calendar-${{ matrix.name }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  chart:
+    name: Publish the Helm chart and the release
+    needs: [version, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the GitHub release
+      packages: write # push the OCI chart
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      OWNER: ${{ needs.version.outputs.owner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the release notes read the history since the previous release
+      - uses: azure/setup-helm@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: The images this chart points to exist
+        run: |
+          for img in calendar-api calendar-web; do
+            docker buildx imagetools inspect "ghcr.io/$OWNER/$img:$VERSION" > /dev/null
+          done
+
+      - name: Package the chart (version and appVersion = the release, images = the ones just pushed)
+        run: scripts/package-chart.sh "$VERSION" "ghcr.io/$OWNER/" dist
+
+      - name: Push the chart to GHCR
+        run: |
+          helm push "dist/calendar-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+
+      - name: Pull it back and check it renders with the right images
+        run: |
+          helm pull "oci://ghcr.io/$OWNER/charts/calendar" --version "$VERSION" --destination verify
+          helm template check "verify/calendar-$VERSION.tgz" --set database.url=postgres://u:p@db/c \
+            --set auth.auth0.domain=t.eu.auth0.com --set auth.auth0.audience=https://api --set auth.auth0.clientId=cid \
+            | grep -E "image: \"ghcr.io/$OWNER/calendar-(api|web):$VERSION\"" | sort -u
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          scripts/release-notes.sh "$VERSION" "$OWNER" > notes.md
+          flags=(); [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          gh release create "$TAG" "dist/calendar-$VERSION.tgz" --verify-tag --title "Calendar $VERSION" --notes-file notes.md "${flags[@]}"
