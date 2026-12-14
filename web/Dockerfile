@@ -7,7 +7,7 @@ COPY . .
 RUN npm run build
 
 # unprivileged nginx: runs as a non-root user and listens on 8080
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 COPY nginx-main.conf /etc/nginx/nginx.conf
 # The server config is a template: the entrypoint of the nginx image substitutes ${API_UPSTREAM} (only variables
 # matching the filter) and writes /tmp/default.conf, which nginx-main.conf includes.
