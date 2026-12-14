@@ -90,7 +90,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Lint the chart (Auth0 values, then generic OIDC values)
         run: |
           helm lint deploy/helm/calendar --strict --set database.url=postgres://u:p@db:5432/cal \
