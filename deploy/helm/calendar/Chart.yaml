@@ -1,0 +1,7 @@
+apiVersion: v2
+name: calendar
+description: Shared calendars with periodic events that learn from what really happened. Deploys the Go API and the web app; PostgreSQL and the identity provider (Auth0, Keycloak...) are external.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [calendar, go, react]

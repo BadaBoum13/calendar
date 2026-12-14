@@ -1,0 +1,23 @@
+Calendar {{ .Chart.AppVersion }} is deployed as release "{{ .Release.Name }}".
+
+{{- if .Values.ingress.enabled }}
+
+Open it at: {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ default "<the host of your ingress>" .Values.ingress.host }}
+{{- else }}
+
+No ingress is configured. To try it from your machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "calendar.webName" . }} 8080:{{ .Values.service.port }}
+
+and open http://localhost:8080
+{{- end }}
+
+Register the address you open it at in your identity provider ({{ if .Values.auth.oidc.issuer }}{{ .Values.auth.oidc.issuer }}{{ else }}{{ .Values.auth.auth0.domain }}{{ end }}):
+  - Allowed callback URLs, logout URLs and web origins: that address, with no path and no trailing slash
+  - Auth0 only accepts https addresses, except http://localhost
+
+Check the deployment: helm test {{ .Release.Name }} --namespace {{ .Release.Namespace }}
+{{- if gt (int .Values.api.replicaCount) 1 }}
+
+WARNING: the API must run as a single replica (writes are serialized by an in-process lock).
+{{- end }}

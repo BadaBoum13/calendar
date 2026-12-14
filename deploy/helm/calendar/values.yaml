@@ -1,0 +1,100 @@
+# Calendar: web (nginx + single-page app) and api (Go).
+# PostgreSQL and the identity provider are NOT part of this chart: point it at yours.
+
+nameOverride: ""
+fullnameOverride: ""
+imagePullSecrets: []
+
+# ---------------------------------------------------------------------------
+# Database: an existing PostgreSQL (the schema is created and migrated by the API at start).
+# Give EITHER the connection string (the chart stores it in a Secret) OR the name of a Secret you manage.
+# ---------------------------------------------------------------------------
+database:
+  # postgres://USER:PASSWORD@HOST:5432/DBNAME?sslmode=require   (URL-encode special characters in the password)
+  url: ""
+  existingSecret: ""            # a Secret that already holds the connection string...
+  existingSecretKey: DATABASE_URL   # ...under this key
+
+# ---------------------------------------------------------------------------
+# Identity provider (OpenID Connect). Fill in ONE of the two blocks.
+# ---------------------------------------------------------------------------
+auth:
+  # Auth0: these three values are enough
+  auth0:
+    domain: ""        # my-tenant.eu.auth0.com (no https://)
+    audience: ""      # identifier of the API created in Auth0, e.g. https://calendar-api
+    clientId: ""      # client ID of the "Single Page Application"
+  # Any other provider (Keycloak, Okta, Azure AD...). Wins over auth0 when issuer is set.
+  oidc:
+    issuer: ""        # must equal the tokens' "iss" claim EXACTLY, e.g. https://keycloak.example.com/realms/calendar
+    audience: ""      # must appear in the access token's "aud" claim
+    clientId: ""      # public (PKCE) client of the web app
+    jwksUrl: ""       # what the API calls; empty = <issuer>/.well-known/jwks.json (right for Auth0)
+    userinfoUrl: ""   # empty = <issuer>/userinfo (right for Auth0). Keycloak: <issuer>/protocol/openid-connect/userinfo
+    provider: ""      # "auth0" or "oidc"; empty = guessed from the issuer
+
+# ---------------------------------------------------------------------------
+# API
+# ---------------------------------------------------------------------------
+api:
+  image:
+    repository: calendar-api
+    tag: ""             # defaults to the chart's appVersion
+    pullPolicy: IfNotPresent
+  # Keep 1: write operations are serialized by an in-process lock, so two replicas could interleave
+  # read-modify-write cycles. The Deployment uses the Recreate strategy to never run two at once.
+  replicaCount: 1
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 250m, memory: 32Mi }
+  goMemLimit: 20MiB     # keeps the Go garbage collector under the memory limit
+  dbMaxConns: 3
+  extraEnv: []          # e.g. [{name: FOO, value: bar}]
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Web (serves the app, proxies /api to the API)
+# ---------------------------------------------------------------------------
+web:
+  image:
+    repository: calendar-web
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  resources:
+    requests: { cpu: 5m, memory: 8Mi }
+    limits: { cpu: 100m, memory: 16Mi }
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ClusterIP Service of the web app (the API is only reachable through it)
+service:
+  type: ClusterIP
+  port: 80
+
+# Expose the web app. The URL you choose is the one to register at the identity provider
+# (callback, logout and web origin). Auth0 requires https except for localhost.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""              # e.g. calendar.example.com
+  tls:
+    enabled: false
+    secretName: ""      # a TLS Secret (e.g. created by cert-manager)
+
+# Only the web pods may talk to the API pods (needs a CNI that enforces NetworkPolicy).
+networkPolicy:
+  enabled: false
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}

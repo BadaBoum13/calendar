@@ -1,0 +1,139 @@
+{{- include "calendar.validate" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "calendar.apiName" . }}
+  labels:
+    {{- include "calendar.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicaCount }}
+  # never two API pods at once, even during a rollout (see values: api.replicaCount)
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "calendar.apiSelector" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- if not .Values.database.existingSecret }}
+        checksum/database-secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.api.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "calendar.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api   # name + instance come from the shared labels; the selector matches all three
+        {{- with .Values.api.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "calendar.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: {{ include "calendar.image" (dict "image" .Values.api.image "root" .) | quote }}
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "calendar.dbSecretName" . }}
+                  key: {{ ternary .Values.database.existingSecretKey "DATABASE_URL" (not (empty .Values.database.existingSecret)) }}
+            - name: DB_MAX_CONNS
+              value: {{ .Values.api.dbMaxConns | quote }}
+            - name: GOMEMLIMIT
+              value: {{ .Values.api.goMemLimit | quote }}
+            {{- if .Values.auth.oidc.issuer }}
+            - name: OIDC_ISSUER
+              value: {{ .Values.auth.oidc.issuer | quote }}
+            - name: OIDC_AUDIENCE
+              value: {{ .Values.auth.oidc.audience | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.auth.oidc.clientId | quote }}
+            {{- with .Values.auth.oidc.jwksUrl }}
+            - name: OIDC_JWKS_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.auth.oidc.userinfoUrl }}
+            - name: OIDC_USERINFO_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.auth.oidc.provider }}
+            - name: OIDC_PROVIDER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- else }}
+            - name: AUTH0_DOMAIN
+              value: {{ .Values.auth.auth0.domain | quote }}
+            - name: AUTH0_AUDIENCE
+              value: {{ .Values.auth.auth0.audience | quote }}
+            - name: AUTH0_CLIENT_ID
+              value: {{ .Values.auth.auth0.clientId | quote }}
+            {{- end }}
+            {{- with .Values.api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # the API creates/migrates its schema at start: give it time before liveness applies
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532   # the distroless "nonroot" user
+            capabilities:
+              drop: [ALL]
+      {{- with .Values.api.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "calendar.apiName" . }}
+  labels:
+    {{- include "calendar.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+  selector:
+    {{- include "calendar.apiSelector" . | nindent 4 }}
