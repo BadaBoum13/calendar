@@ -1,0 +1,101 @@
+@import 'tailwindcss';
+
+/* Design tokens: light by default, dark follows the system. Tailwind utilities (bg-card, text-muted...) read them. */
+:root {
+  --bg: #f4f5f8; --fg: #1b2130; --muted: #667085; --line: #dde1e9; --card: #ffffff;
+  --accent: #3b6cf0; --ok: #1f8a5b; --warn: #c27400; --bad: #cc3b2e;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151c; --fg: #e8ebf2; --muted: #8e97aa; --line: #2a303c; --card: #1b1f29;
+          --accent: #6e9cff; --ok: #43c08a; --warn: #e3a444; --bad: #f0786a; }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-card: var(--card);
+  --color-accent: var(--accent);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, sans-serif;
+
+  --animate-fade: fade .18s ease-out;
+  --animate-pop: pop .22s cubic-bezier(.2, .9, .3, 1.2);
+  --animate-appear: appear .25s ease-out backwards;
+  --animate-slide-next: slide-next .28s ease-out;
+  --animate-slide-prev: slide-prev .28s ease-out;
+  --animate-sheet: sheet-up .25s cubic-bezier(.2, .9, .3, 1);
+  --animate-toast: toast-in .25s cubic-bezier(.2, .9, .3, 1.3);
+}
+
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+@keyframes appear { from { opacity: 0; transform: translateY(4px) scale(.96); } }
+@keyframes slide-next { from { opacity: 0; transform: translateX(24px); } }
+@keyframes slide-prev { from { opacity: 0; transform: translateX(-24px); } }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(16px) scale(.95); } }
+@keyframes pulse-ring { 50% { box-shadow: 0 0 0 3px hsl(var(--h) 80% 50% / .3); } }
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body { overscroll-behavior-y: none; @apply bg-bg font-sans text-fg antialiased; }
+  button:not(:disabled) { cursor: pointer; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---- FullCalendar, themed with our tokens ---- */
+.fc {
+  --fc-border-color: var(--line);
+  --fc-page-bg-color: var(--card);
+  --fc-neutral-bg-color: color-mix(in srgb, var(--fg) 5%, transparent);
+  --fc-neutral-text-color: var(--muted);
+  --fc-today-bg-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  --fc-now-indicator-color: var(--bad);
+  --fc-highlight-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  --fc-list-event-hover-bg-color: color-mix(in srgb, var(--accent) 8%, transparent);
+  --fc-more-link-bg-color: transparent;
+  font-size: .85rem;
+}
+.fc .fc-scrollgrid { border-radius: .6rem; overflow: hidden; }
+.fc a { color: inherit; text-decoration: none; }
+.fc .fc-col-header-cell-cushion, .fc .fc-daygrid-day-number { padding: .3rem .4rem; }
+.fc .fc-col-header-cell-cushion { font-size: .75rem; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.fc .fc-day-other .fc-daygrid-day-top { opacity: .5; }
+.fc .fc-daygrid-day.fc-day-today .fc-daygrid-day-number { background: var(--accent); color: #fff; border-radius: 9999px; margin: .15rem; padding: .1rem .45rem; }
+.fc .fc-daygrid-day-frame { min-height: 4.5rem; cursor: cell; }
+.fc .fc-event { cursor: pointer; border-radius: .35rem; font-size: .75rem; padding: 0 .15rem; transition: transform .15s, box-shadow .15s; }
+.fc .fc-event:hover { box-shadow: 0 2px 8px #0003; }
+.fc .fc-event-main { overflow: hidden; }
+.fc .fc-daygrid-more-link { color: var(--accent); font-size: .7rem; }
+.fc .fc-popover { background: var(--card); border: 1px solid var(--line); border-radius: .6rem; box-shadow: 0 8px 30px #0004; z-index: 45; }
+.fc .fc-popover-header { background: var(--fc-neutral-bg-color); }
+.fc .fc-list { border-radius: .6rem; overflow: hidden; }
+.fc .fc-list-event { cursor: pointer; }
+.fc .fc-list-day-cap, .fc .fc-list-day-text, .fc .fc-list-day-side-text { font-weight: 600; }
+.fc .fc-list-empty { background: transparent; color: var(--muted); padding: 2.5rem 1rem; }
+.fc .fc-timegrid-slot { height: 2.2rem; }
+.fc .fc-highlight { border-radius: .35rem; }
+
+/* occurrences waiting for confirmation / predicted ones */
+.fc .fc-event.fc-pending { border-style: dashed; border-width: 2px; font-weight: 600; animation: pulse-current 2.4s ease-in-out infinite; }
+.fc .fc-event.fc-projected { border-style: dashed; opacity: .7; cursor: default; }
+.fc .fc-event.fc-pending .fc-event-main, .fc .fc-event.fc-projected .fc-event-main { color: inherit; }
+@keyframes pulse-current { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 28%, transparent); } }
+
+@media (max-width: 639px) {
+  .fc { font-size: .8rem; }
+  .fc .fc-daygrid-day-frame { min-height: 3.8rem; }
+  .fc .fc-event { font-size: .68rem; }
+  .fc .fc-daygrid-event-harness { margin-top: 1px; }
+  .fc .fc-event-time { display: none; }
+  .fc .fc-list-event-time { display: table-cell; }
+  .fc .fc-daygrid-day-number { font-size: .75rem; }
+}
