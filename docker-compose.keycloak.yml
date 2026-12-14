@@ -1,0 +1,54 @@
+# Local testing without an Auth0 tenant: adds a pre-configured Keycloak and points the API at it.
+#   task keycloak:up        (or: docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up --build -d)
+# Web app:   http://localhost:8080      log in as alice / password  or  bob / password
+# Keycloak:  http://localhost:8180      admin console: admin / admin
+# The realm, client, audience mapper and users are imported from keycloak/calendar-realm.json at startup.
+# Not for production: dev mode, embedded database, throwaway data, default admin password.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # The issuer in the tokens is what the BROWSER uses to reach Keycloak (localhost:8180). The API
+      # reaches it by its container name instead, hence the fixed hostname and dynamic back channel.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true'
+      KC_HTTP_ENABLED: 'true'
+      KC_HEALTH_ENABLED: 'true'
+      JAVA_OPTS_KC_HEAP: -Xms64m -Xmx256m   # keep the JVM small
+    volumes:
+      - ./keycloak/calendar-realm.json:/opt/keycloak/data/import/calendar-realm.json:ro
+    ports: ['127.0.0.1:8180:8080']           # localhost only
+    networks: [frontend]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: { max-size: 1m, max-file: '2' }
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 640M }
+    healthcheck:
+      # the image has no curl: speak HTTP to the management port with bash
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && grep -q UP <&3'
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  api:
+    environment:
+      OIDC_ISSUER: http://localhost:8180/realms/calendar
+      OIDC_JWKS_URL: http://keycloak:8080/realms/calendar/protocol/openid-connect/certs
+      OIDC_USERINFO_URL: http://keycloak:8080/realms/calendar/protocol/openid-connect/userinfo
+      OIDC_AUDIENCE: calendar-api
+      OIDC_CLIENT_ID: calendar-web
+      OIDC_PROVIDER: oidc
+    depends_on:
+      keycloak: { condition: service_healthy }
