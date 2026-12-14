@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/domain"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/in"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/out"
+	"github.com/BadaBoum13/calendar/backend/internal/domain"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/in"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/out"
 )
 
 const maxProjectedItems = 500

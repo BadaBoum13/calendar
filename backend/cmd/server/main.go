@@ -14,12 +14,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/adapters/httpapi"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/adapters/memory"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/adapters/oidc"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/adapters/postgres"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/app"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/out"
+	"github.com/BadaBoum13/calendar/backend/internal/adapters/httpapi"
+	"github.com/BadaBoum13/calendar/backend/internal/adapters/memory"
+	"github.com/BadaBoum13/calendar/backend/internal/adapters/oidc"
+	"github.com/BadaBoum13/calendar/backend/internal/adapters/postgres"
+	"github.com/BadaBoum13/calendar/backend/internal/app"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/out"
 )
 
 func env(key, fallback string) string {

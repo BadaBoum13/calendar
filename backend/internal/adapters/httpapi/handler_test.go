@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/adapters/httpapi"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/adapters/memory"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/app"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/domain"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/out"
+	"github.com/BadaBoum13/calendar/backend/internal/adapters/httpapi"
+	"github.com/BadaBoum13/calendar/backend/internal/adapters/memory"
+	"github.com/BadaBoum13/calendar/backend/internal/app"
+	"github.com/BadaBoum13/calendar/backend/internal/domain"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/out"
 )
 
 type fakeAuth struct{}

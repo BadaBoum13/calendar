@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/domain"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/in"
+	"github.com/BadaBoum13/calendar/backend/internal/domain"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/in"
 )
 
 func sortMembers(m []in.Member) {

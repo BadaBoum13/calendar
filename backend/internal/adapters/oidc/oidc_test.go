@@ -15,7 +15,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/domain"
+	"github.com/BadaBoum13/calendar/backend/internal/domain"
 )
 
 const audience = "https://api.calendar.test"

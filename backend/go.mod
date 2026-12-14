@@ -1,4 +1,4 @@
-module github.com/BadaBoum13/golang-exercises/calendar
+module github.com/BadaBoum13/calendar/backend
 
 go 1.25.4
 

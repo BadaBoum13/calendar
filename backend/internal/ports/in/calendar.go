@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/domain"
+	"github.com/BadaBoum13/calendar/backend/internal/domain"
 )
 
 type Member struct {

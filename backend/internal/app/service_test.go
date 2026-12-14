@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/adapters/memory"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/app"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/domain"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/in"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/out"
+	"github.com/BadaBoum13/calendar/backend/internal/adapters/memory"
+	"github.com/BadaBoum13/calendar/backend/internal/app"
+	"github.com/BadaBoum13/calendar/backend/internal/domain"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/in"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/out"
 )
 
 var t0 = time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)

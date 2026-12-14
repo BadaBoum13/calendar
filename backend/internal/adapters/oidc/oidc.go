@@ -17,8 +17,8 @@ import (
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/domain"
-	"github.com/BadaBoum13/golang-exercises/calendar/internal/ports/out"
+	"github.com/BadaBoum13/calendar/backend/internal/domain"
+	"github.com/BadaBoum13/calendar/backend/internal/ports/out"
 )
 
 // Config describes the provider. Issuer must equal the tokens' "iss" claim exactly (mind the
