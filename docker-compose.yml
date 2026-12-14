@@ -1,0 +1,112 @@
+# Calendar: web (nginx + SPA) -> api (Go) -> db (PostgreSQL), with the smallest practical resource limits.
+#   cp .env.example .env   # fill in the identity provider values and a database password
+#   docker compose up --build -d
+# No identity provider yet? `task keycloak:up` adds a pre-configured Keycloak (docker-compose.keycloak.yml).
+name: calendar
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: { max-size: 1m, max-file: '2' }  # logs cannot fill the disk
+
+services:
+  db:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: calendar
+      POSTGRES_DB: calendar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # a tiny Postgres: few connections, small buffers, no replication, no parallel workers
+    command: >
+      postgres
+      -c max_connections=15
+      -c shared_buffers=16MB
+      -c effective_cache_size=32MB
+      -c work_mem=1MB
+      -c maintenance_work_mem=8MB
+      -c wal_level=minimal
+      -c max_wal_senders=0
+      -c wal_buffers=1MB
+      -c min_wal_size=32MB
+      -c max_wal_size=64MB
+      -c max_worker_processes=2
+      -c max_parallel_workers=0
+      -c max_parallel_workers_per_gather=0
+      -c autovacuum_max_workers=1
+    cap_add: [CHOWN, SETUID, SETGID, FOWNER, DAC_OVERRIDE]  # the entrypoint needs these to prepare the data dir
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]          # internal network: the database has no way out and no published port
+    deploy:
+      resources:
+        limits: { cpus: '0.50', memory: 96M, pids: 64 }
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U calendar -d calendar']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  api:
+    <<: *hardening
+    build: ./backend
+    environment:
+      # libpq-style DSN: the password comes from PGPASSWORD, so no URL-encoding problems
+      DATABASE_URL: host=db user=calendar dbname=calendar sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      DB_MAX_CONNS: '3'
+      # Identity provider (see .env.example). Auth0 needs only the AUTH0_* trio; any other OpenID Connect
+      # provider uses OIDC_*, which win when both are set. docker-compose.keycloak.yml sets OIDC_* for a
+      # local Keycloak. The API refuses to start if neither is configured.
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+      AUTH0_CLIENT_ID: ${AUTH0_CLIENT_ID:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}          # empty = issuer + /.well-known/jwks.json
+      OIDC_USERINFO_URL: ${OIDC_USERINFO_URL:-}  # empty = issuer + /userinfo
+      OIDC_PROVIDER: ${OIDC_PROVIDER:-}          # empty = guessed from the issuer
+      GOMEMLIMIT: 20MiB          # the Go GC stays under the container limit
+    read_only: true
+    networks: [backend, frontend] # frontend gives it internet access to reach Auth0
+    deploy:
+      resources:
+        limits: { cpus: '0.25', memory: 32M, pids: 64 }
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, /server, -healthcheck]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 5s
+
+  web:
+    <<: *hardening
+    build: ./web
+    ports: ['${WEB_PORT:-8080}:8080']
+    read_only: true
+    tmpfs: [/tmp]
+    networks: [frontend]
+    deploy:
+      resources:
+        limits: { cpus: '0.10', memory: 16M, pids: 32 }
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+networks:
+  backend:
+    internal: true
+  frontend: {}
+
+volumes:
+  pgdata: {}
